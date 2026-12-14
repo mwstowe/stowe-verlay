@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<use>
+		<flag name="native">Tune the bundled ggml for the build machine's CPU
+			(-march=native). Disable for packages built for other machines.</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">ggml-org/whisper.cpp</remote-id>
+	</upstream>
+</pkgmetadata>

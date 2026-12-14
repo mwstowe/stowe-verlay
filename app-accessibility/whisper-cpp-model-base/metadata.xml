@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<longdescription>The multilingual "base" Whisper model converted for
+		whisper.cpp (147 MB), installed as
+		/usr/share/whisper.cpp/models/ggml-base.bin.</longdescription>
+</pkgmetadata>
