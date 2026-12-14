@@ -123,4 +123,5 @@ pkg_postinst() {
 	elog "in-process by cheroot when web.ssl_cert/web.ssl_key are set."
 
 	optfeature "spotting subtitles mislabelled as forced (audit)" media-video/ffmpeg
+	optfeature "identifying the language of untagged audio (audit)" "app-accessibility/whisper-cpp app-accessibility/whisper-cpp-model-base media-video/ffmpeg"
 }
