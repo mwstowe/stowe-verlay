@@ -22,8 +22,8 @@ RESTRICT="mirror test"
 
 # Patch from mwstowe/calibre-web gdrive-send-feature branch
 # Commit: 5a127ea60cae76c17180202a59d6003d7393827a
-# Rebased to PyPI sdist layout (src/calibreweb/cps/...)
-GDRIVE_SEND_PATCHES="gdrive-send.patch"
+# Rebased to PyPI sdist layout (src/calibreweb/cps/...) and the 0.6.28 per-theme templates
+GDRIVE_SEND_PATCHES="gdrive-send-0.6.28.patch"
 
 RDEPEND="
 	acct-user/calibre
