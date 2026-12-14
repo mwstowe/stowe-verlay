@@ -6,7 +6,7 @@ EAPI=8
 PYTHON_COMPAT=( python3_{12..14} )
 DISTUTILS_USE_PEP517=setuptools
 
-inherit distutils-r1 systemd
+inherit distutils-r1 optfeature systemd
 
 DESCRIPTION="Automated media lifecycle management for Plex (Sonarr/Radarr/Medusa/Ombi)"
 HOMEPAGE="https://github.com/mwstowe/mediadecay"
@@ -121,4 +121,6 @@ pkg_postinst() {
 	elog ""
 	elog "dev-python/PlexAPI is provided by this overlay. TLS is terminated"
 	elog "in-process by cheroot when web.ssl_cert/web.ssl_key are set."
+
+	optfeature "spotting subtitles mislabelled as forced (audit)" media-video/ffmpeg
 }
