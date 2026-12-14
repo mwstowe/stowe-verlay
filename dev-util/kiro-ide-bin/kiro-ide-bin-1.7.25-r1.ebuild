@@ -56,6 +56,13 @@ src_prepare() {
 	if [[ -d ${arm64_dir} ]]; then
 		rm -rf "${arm64_dir}" || die
 	fi
+
+	# The bundled Microsoft auth broker links against webkit-gtk:4.1 and
+	# libsoup:3.0. Drop it without USE=ms-auth; the extension catches the
+	# failed require() and falls back to a stub.
+	if ! use ms-auth; then
+		rm Kiro/resources/app/extensions/microsoft-authentication/dist/{libmsalruntime.so,msal-node-runtime.node} || die
+	fi
 }
 
 src_install() {
