@@ -248,16 +248,21 @@ src_compile() {
 
 	# Go >=1.27.4 refuses to link static archives containing LLVM bitcode
 	# ("disallowed LTO section .llvmbc"). Rust's prebuilt std objects embed
-	# it, so strip it from libflux.a before cgo sees it.
-	local lib
-	while IFS= read -r -d '' lib; do
-		$(tc-getOBJCOPY) --remove-section=.llvmbc --remove-section=.llvmcmd "${lib}" || die
-	done < <(find target -name libflux.a -print0)
+	# it. influxdata's pkg-config wrapper rebuilds libflux via ${CARGO}
+	# during go install, so wrap cargo to strip the bitcode after each build.
+	cat > "${T}"/cargo-strip-bitcode <<-EOF || die
+	#!/bin/sh
+	"${CARGO}" "\$@" || exit
+	[ "\$1" = build ] || exit 0
+	find target -name libflux.a -exec $(tc-getOBJCOPY) --remove-section=.llvmbc --remove-section=.llvmcmd {} \;
+	EOF
+	chmod +x "${T}"/cargo-strip-bitcode || die
 
 	cd "${S}" || die
 
 	export PKG_CONFIG="${WORKDIR}/go-mod/github.com/influxdata/pkg-config@v0.2.11/pkg-config"
 	ego generate ./static
+	CARGO="${T}/cargo-strip-bitcode" \
 	GOBIN="${S}/bin" \
 		ego install \
 			-tags 'assets,noasm,sqlite_json,sqlite_foreign_keys' \
