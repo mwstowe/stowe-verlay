@@ -126,4 +126,6 @@ pkg_postinst() {
 	optfeature "identifying the language of untagged audio (audit)" "app-accessibility/whisper-cpp app-accessibility/whisper-cpp-model-base media-video/ffmpeg"
 	optfeature "reading text burned into the picture (audit)" "app-text/tesseract app-text/tessdata_fast"
 	optfeature "writing audio languages into MKV files (audit)" media-video/mkvtoolnix
+	optfeature "fixing files: title tags, FLAC to AC-3, .m2ts to MKV (intake, audit)" "media-video/ffmpeg media-video/mkvtoolnix media-video/atomicparsley"
+	optfeature "extracting disc images (.iso, BDMV) to MKV (intake, audit)" media-video/makemkv
 }
