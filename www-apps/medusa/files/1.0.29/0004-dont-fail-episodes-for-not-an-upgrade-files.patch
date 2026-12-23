@@ -1,0 +1,76 @@
+--- a/medusa/helper/exceptions.py
++++ b/medusa/helper/exceptions.py
+@@ -104,6 +104,15 @@
+     """
+ 
+ 
++class EpisodePostProcessingNotAnUpgradeException(EpisodePostProcessingFailedException):
++    """
++    The file was not post-processed because the existing episode file is at least as good.
++
++    This is a failure to process the file, but it is not a failed download. The episode that is
++    already in the library must not be marked as failed and searched for again.
++    """
++
++
+ class EpisodePostProcessingAbortException(ApplicationException):
+     """
+     The episode post-processing aborted.
+--- a/medusa/post_processor.py
++++ b/medusa/post_processor.py
+@@ -58,6 +58,7 @@
+     EpisodeNotFoundException,
+     EpisodePostProcessingAbortException,
+     EpisodePostProcessingFailedException,
++    EpisodePostProcessingNotAnUpgradeException,
+     ShowDirectoryNotFoundException,
+ )
+ from medusa.helpers import is_subtitle, verify_freespace
+@@ -1104,7 +1105,7 @@
+                     should_process, should_process_reason = self._should_process(old_ep_quality, new_ep_quality,
+                                                                                  allowed_qualities, preferred_qualities)
+                     if not should_process:
+-                        raise EpisodePostProcessingFailedException(
++                        raise EpisodePostProcessingNotAnUpgradeException(
+                             u'File exists. Marking it unsafe to replace. Reason: {0}'.format(should_process_reason))
+                     else:
+                         self.log(u'File exists. Marking it safe to replace. Reason: {0}'.format(should_process_reason))
+--- a/medusa/process_tv.py
++++ b/medusa/process_tv.py
+@@ -21,6 +21,7 @@
+ from medusa.helper.exceptions import (
+     EpisodePostProcessingAbortException,
+     EpisodePostProcessingFailedException,
++    EpisodePostProcessingNotAnUpgradeException,
+     EpisodePostProcessingPostponedException,
+     FailedPostProcessingFailedException,
+     ex
+@@ -1126,6 +1127,7 @@
+                 self.log_and_output('Skipping already processed file: {video}', level=logging.DEBUG, **{'video': video})
+                 continue
+ 
++            not_an_upgrade = False
+             try:
+                 processor = post_processor.PostProcessor(file_path, self.resource_name,
+                                                          self.process_method, is_priority)
+@@ -1141,6 +1143,7 @@
+             except EpisodePostProcessingFailedException as error:
+                 processor = None
+                 self.result = False
++                not_an_upgrade = isinstance(error, EpisodePostProcessingNotAnUpgradeException)
+                 process_fail_message = ex(error)
+             except EpisodePostProcessingAbortException as error:
+                 processor = None
+@@ -1171,7 +1174,11 @@
+                 self.missed_files.append('{0}: Processing failed: {1}'.format(file_path, process_fail_message))
+                 self.succeeded = False
+ 
+-                if not self.process_single_resource:
++                if not_an_upgrade:
++                    # The episode in the library is at least as good. This is not a failed download,
++                    # so don't mark the episode as failed and search for it again.
++                    log.debug('Not handling {video} as a failed download: it is not an upgrade', {'video': video})
++                elif not self.process_single_resource:
+                     # If this PostprocessQueueItem wasn't started through the download handler
+                     # or apiv2 we want to fail the media item right here.
+                     self.process_failed(path, resource_name=video)

@@ -33,12 +33,17 @@ RDEPEND="
 #  0002  Do not re-search torrent-snatched episodes for 48 hours.
 #  0003  ShanaProject: parse the site's new markup (all rows failed with
 #        "Failed parsing provider"), including MiB/GiB sizes and Django-style dates.
+#  0004  Post-processing refusals because the library already has an equal or
+#        better file ("File exists. Marking it unsafe to replace") are no longer
+#        handled as failed downloads. Otherwise every such file marks the library
+#        episode as failed/wanted and starts a new search, every processing run.
 # The patched .vue files are compiled into themes/*/assets/js/medusa-runtime.js,
 # which is shipped prebuilt (built with webpack from the patched v${PV} tree).
 PATCHES=(
 	"${FILESDIR}/${PV}/0001-recommended-shows-english-titles-lazy-load-library-match.patch"
 	"${FILESDIR}/${PV}/0002-skip-research-of-torrent-snatched-episodes-48h.patch"
 	"${FILESDIR}/${PV}/0003-shanaproject-new-site-layout.patch"
+	"${FILESDIR}/${PV}/0004-dont-fail-episodes-for-not-an-upgrade-files.patch"
 )
 
 src_prepare() {
