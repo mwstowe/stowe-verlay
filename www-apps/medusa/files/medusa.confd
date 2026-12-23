@@ -1,0 +1,11 @@
+# /etc/conf.d/medusa
+
+# User/group to run as
+#MEDUSA_USER="medusa"
+#MEDUSA_GROUP="medusa"
+
+# Data directory (config.ini, databases, cache, logs)
+#MEDUSA_DATADIR="/var/lib/medusa"
+
+# Extra start.py options, e.g. "--port=8081"
+#MEDUSA_OPTS=""

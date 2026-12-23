@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# Copyright 2026 Gentoo Authors
+# Distributed under the terms of the GNU General Public License v2
+
+description="Medusa automatic TV show library manager"
+
+: ${MEDUSA_USER:=medusa}
+: ${MEDUSA_GROUP:=medusa}
+: ${MEDUSA_DATADIR:=/var/lib/medusa}
+: ${MEDUSA_OPTS:=}
+
+command="/usr/bin/medusa"
+command_args="-q --nolaunch --datadir=${MEDUSA_DATADIR} ${MEDUSA_OPTS}"
+command_background=true
+command_user="${MEDUSA_USER}:${MEDUSA_GROUP}"
+directory="${MEDUSA_DATADIR}"
+pidfile="/run/${RC_SVCNAME}.pid"
+stop_timeout=30
+
+depend() {
+	need net
+	use sabnzbd
+}

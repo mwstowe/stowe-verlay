@@ -1,0 +1,56 @@
+diff --git a/medusa/common.py b/medusa/common.py
+index 976bde069..94e43d508 100644
+--- a/medusa/common.py
++++ b/medusa/common.py
+@@ -32,6 +32,7 @@ import knowit
+ from medusa.logger.adapters.style import BraceAdapter
+ from medusa.recompiled import tags
+ from medusa.search import PROPER_SEARCH
++from medusa import app
+ 
+ from six import text_type, viewitems
+ 
+@@ -543,6 +544,12 @@ class Quality(object):
+         if manually_searched:
+             return False, 'Episode was manually searched. Skipping episode'
+ 
++        # Skip snatched episodes when using torrent client (allow time for download + transfer)
++        # Re-allow search after 48 hours in case the download genuinely failed
++        if cur_status in (SNATCHED, SNATCHED_PROPER, SNATCHED_BEST):
++            if app.USE_TORRENTS:
++                return False, 'Episode is snatched via torrent. Skipping to allow download time'
++
+         #  Can't be SNATCHED_BEST because the quality is already final (unless user changes qualities).
+         #  All other status will return false: IGNORED, SKIPPED, FAILED.
+         if cur_status not in (WANTED, DOWNLOADED, SNATCHED, SNATCHED_PROPER, SNATCHED_BEST):
+diff --git a/medusa/search/core.py b/medusa/search/core.py
+index f2ded3c1e..8048de368 100644
+--- a/medusa/search/core.py
++++ b/medusa/search/core.py
+@@ -474,7 +474,25 @@ def wanted_episodes(series_obj, from_date):
+             cur_status, cur_quality, series_obj, episode['manually_searched']
+         )
+         if not should_search:
+-            continue
++            # For torrent-snatched episodes, re-allow search after 48 hours
++            if 'torrent' in should_search_reason.lower() and cur_status in (SNATCHED, SNATCHED_PROPER, SNATCHED_BEST):
++                import datetime
++                history_result = con.select(
++                    'SELECT date FROM history WHERE showid = ? AND season = ? AND episode = ? '
++                    'AND action IN (?, ?, ?) ORDER BY date DESC LIMIT 1',
++                    [series_obj.series_id, episode['season'], episode['episode'],
++                     SNATCHED, SNATCHED_PROPER, SNATCHED_BEST]
++                )
++                if history_result:
++                    try:
++                        snatched_at = datetime.datetime.strptime(str(history_result[0]['date']), '%Y%m%d%H%M%S')
++                        if (datetime.datetime.now() - snatched_at).total_seconds() >= 48 * 3600:
++                            should_search = True
++                            should_search_reason = 'Torrent snatched >48h ago, retrying'
++                    except (ValueError, KeyError):
++                        pass
++            if not should_search:
++                continue
+         else:
+             log.debug(
+                 u'Searching for {show} {ep}. Reason: {reason}', {

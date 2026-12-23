@@ -1,0 +1,550 @@
+diff --git a/medusa/databases/recommended_db.py b/medusa/databases/recommended_db.py
+index d0d33b887..e0e4a297b 100644
+--- a/medusa/databases/recommended_db.py
++++ b/medusa/databases/recommended_db.py
+@@ -71,3 +71,16 @@ class InitialSchema(db.SchemaUpgrade):
+         log.info('[CACHE-DB] Updated major version to: {}.{}', *self.connection.version)
+ 
+         return self.connection.version
++
++
++class AddEnglishTitle(InitialSchema):
++    """Schema upgrade to add english_title column."""
++
++    def test(self):
++        """Test if the english_title column exists."""
++        return self.hasColumn('shows', 'english_title')
++
++    def execute(self):
++        """Add the english_title column."""
++        self.connection.action('ALTER TABLE shows ADD COLUMN english_title TEXT DEFAULT "";')
++        self.inc_major_version()
+diff --git a/medusa/server/api/v2/recommended.py b/medusa/server/api/v2/recommended.py
+index 87a115934..d09ecb7b7 100644
+--- a/medusa/server/api/v2/recommended.py
++++ b/medusa/server/api/v2/recommended.py
+@@ -54,7 +54,11 @@ class RecommendedHandler(BaseRequestHandler):
+         if identifier == 'categories':
+             return self._ok(get_categories())
+ 
+-        shows = get_recommended_shows(source=RecommendedHandler.IDENTIFIER_TO_LIST.get(identifier))
++        subcat = self.get_argument('subcat', default=None)
++        shows = get_recommended_shows(
++            source=RecommendedHandler.IDENTIFIER_TO_LIST.get(identifier),
++            subcat=subcat
++        )
+         return self._paginate([show.to_json() for show in shows], sort='-rating')
+ 
+     def post(self, identifier, path_param=None):
+diff --git a/medusa/show/recommendations/anidb.py b/medusa/show/recommendations/anidb.py
+index bbdd627b9..20a8628b6 100644
+--- a/medusa/show/recommendations/anidb.py
++++ b/medusa/show/recommendations/anidb.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import unicode_literals
+ 
++import gzip
+ import logging
+ import traceback
+ from os.path import join
+@@ -20,6 +21,7 @@ from medusa.show.recommendations.recommended import (
+ from simpleanidb import Anidb, REQUEST_HOT
+ from simpleanidb.exceptions import GeneralError
+ 
++import xml.etree.cElementTree as etree
+ 
+ log = BraceAdapter(logging.getLogger(__name__))
+ log.logger.addHandler(logging.NullHandler())
+@@ -49,6 +51,64 @@ class AnidbPopular(BasePopular):  # pylint: disable=too-few-public-methods
+         self.recommender = AnidbPopular.TITLE
+         self.source = EXTERNAL_ANIDB
+         self.base_url = 'https://anidb.net/perl-bin/animedb.pl?show=anime&aid={aid}'
++        self._english_titles = None
++
++    def _load_english_titles(self):
++        """Load English titles from AniDB's anime-titles.xml.gz dump.
++
++        This file maps AniDB IDs to official titles in multiple languages.
++        """
++        if self._english_titles is not None:
++            return self._english_titles
++
++        self._english_titles = {}
++        titles_path = join(app.CACHE_DIR, 'simpleanidb', 'anime-titles.xml.gz')
++
++        try:
++            import os
++            if not os.path.exists(titles_path):
++                # Try to download it
++                from medusa.session.core import MedusaSession
++                session = MedusaSession()
++                resp = session.get(
++                    'https://anidb.net/api/anime-titles.xml.gz',
++                    headers={'User-Agent': 'simpleanidb/0.1.0'},
++                    timeout=30
++                )
++                if resp.status_code == 200 and len(resp.content) > 10000:
++                    with open(titles_path, 'wb') as f:
++                        f.write(resp.content)
++                    log.info('Downloaded AniDB anime-titles.xml.gz')
++
++            if os.path.exists(titles_path):
++                with gzip.open(titles_path, 'rb') as f:
++                    tree = etree.parse(f)
++                    root = tree.getroot()
++
++                for anime in root.findall('anime'):
++                    aid = anime.get('aid')
++                    english_title = None
++                    for title in anime.findall('title'):
++                        lang = title.attrib.get('{http://www.w3.org/XML/1998/namespace}lang', '')
++                        ttype = title.attrib.get('type', '')
++                        if lang == 'en' and ttype == 'official':
++                            english_title = title.text
++                            break
++                    if not english_title:
++                        for title in anime.findall('title'):
++                            lang = title.attrib.get('{http://www.w3.org/XML/1998/namespace}lang', '')
++                            ttype = title.attrib.get('type', '')
++                            if lang == 'en' and ttype in ('synonym', 'short'):
++                                english_title = title.text
++                                break
++                    if english_title and aid:
++                        self._english_titles[int(aid)] = english_title
++
++                log.info('Loaded {0} English titles from AniDB titles dump', len(self._english_titles))
++        except Exception as error:
++            log.warning('Could not load AniDB English titles: {0}', error)
++
++        return self._english_titles
+ 
+     @recommended_series_cache.cache_on_arguments(namespace='anidb', function_key_generator=create_key_from_anidb_series)
+     def _create_recommended_show(self, series):
+@@ -59,6 +119,10 @@ class AnidbPopular(BasePopular):  # pylint: disable=too-few-public-methods
+             log.warning("Couldn't map AniDB id {0} to a TVDB id", series.aids)
+             return None
+ 
++        # Look up English title from AniDB titles dump
++        english_titles = self._load_english_titles()
++        english_title = english_titles.get(series.aid, '')
++
+         rec_show = RecommendedShow(
+             self,
+             series.aid,
+@@ -71,7 +135,8 @@ class AnidbPopular(BasePopular):  # pylint: disable=too-few-public-methods
+                     'anidb_id': series.aid
+                 },
+                 'is_anime': True,
+-                'subcat': 'hot'}
++                'subcat': 'hot',
++                'english_title': english_title}
+         )
+ 
+         # Check cache or get and save image
+diff --git a/medusa/show/recommendations/anilist.py b/medusa/show/recommendations/anilist.py
+index 113db83ae..b825955a2 100644
+--- a/medusa/show/recommendations/anilist.py
++++ b/medusa/show/recommendations/anilist.py
+@@ -56,7 +56,8 @@ class AniListPopular(BasePopular):  # pylint: disable=too-few-public-methods
+                 'is_anime': True,
+                 'subcat': f"{show['startDate']['year']}_{show['season'].lower()}",
+                 'genres': [genre.lower() for genre in show['genres']],
+-                'plot': show['description']
++                'plot': show['description'],
++                'english_title': show['title'].get('english')
+             }
+         )
+ 
+@@ -70,7 +71,7 @@ class AniListPopular(BasePopular):  # pylint: disable=too-few-public-methods
+         """Get popular show information from IMDB."""
+         result = []
+ 
+-        query = 'query($page:Int = 1 $id:Int $type:MediaType $isAdult:Boolean = false $search:String $format:[MediaFormat]$status:MediaStatus $countryOfOrigin:CountryCode $source:MediaSource $season:MediaSeason $seasonYear:Int $year:String $onList:Boolean $yearLesser:FuzzyDateInt $yearGreater:FuzzyDateInt $episodeLesser:Int $episodeGreater:Int $durationLesser:Int $durationGreater:Int $chapterLesser:Int $chapterGreater:Int $volumeLesser:Int $volumeGreater:Int $licensedBy:[String]$genres:[String]$excludedGenres:[String]$tags:[String]$excludedTags:[String]$minimumTagRank:Int $sort:[MediaSort]=[POPULARITY_DESC,SCORE_DESC]){Page(page:$page,perPage:20){pageInfo{total perPage currentPage lastPage hasNextPage}media(id:$id type:$type season:$season format_in:$format status:$status countryOfOrigin:$countryOfOrigin source:$source search:$search onList:$onList seasonYear:$seasonYear startDate_like:$year startDate_lesser:$yearLesser startDate_greater:$yearGreater episodes_lesser:$episodeLesser episodes_greater:$episodeGreater duration_lesser:$durationLesser duration_greater:$durationGreater chapters_lesser:$chapterLesser chapters_greater:$chapterGreater volumes_lesser:$volumeLesser volumes_greater:$volumeGreater licensedBy_in:$licensedBy genre_in:$genres genre_not_in:$excludedGenres tag_in:$tags tag_not_in:$excludedTags minimumTagRank:$minimumTagRank sort:$sort isAdult:$isAdult){id title{userPreferred}coverImage{extraLarge large color}startDate{year month day}endDate{year month day}bannerImage season description type format status(version:2)episodes duration chapters volumes genres isAdult averageScore popularity nextAiringEpisode{airingAt timeUntilAiring episode}mediaListEntry{id status}studios(isMain:true){edges{isMain node{id name}}}}}}'
++        query = 'query($page:Int = 1 $id:Int $type:MediaType $isAdult:Boolean = false $search:String $format:[MediaFormat]$status:MediaStatus $countryOfOrigin:CountryCode $source:MediaSource $season:MediaSeason $seasonYear:Int $year:String $onList:Boolean $yearLesser:FuzzyDateInt $yearGreater:FuzzyDateInt $episodeLesser:Int $episodeGreater:Int $durationLesser:Int $durationGreater:Int $chapterLesser:Int $chapterGreater:Int $volumeLesser:Int $volumeGreater:Int $licensedBy:[String]$genres:[String]$excludedGenres:[String]$tags:[String]$excludedTags:[String]$minimumTagRank:Int $sort:[MediaSort]=[POPULARITY_DESC,SCORE_DESC]){Page(page:$page,perPage:20){pageInfo{total perPage currentPage lastPage hasNextPage}media(id:$id type:$type season:$season format_in:$format status:$status countryOfOrigin:$countryOfOrigin source:$source search:$search onList:$onList seasonYear:$seasonYear startDate_like:$year startDate_lesser:$yearLesser startDate_greater:$yearGreater episodes_lesser:$episodeLesser episodes_greater:$episodeGreater duration_lesser:$durationLesser duration_greater:$durationGreater chapters_lesser:$chapterLesser chapters_greater:$chapterGreater volumes_lesser:$volumeLesser volumes_greater:$volumeGreater licensedBy_in:$licensedBy genre_in:$genres genre_not_in:$excludedGenres tag_in:$tags tag_not_in:$excludedTags minimumTagRank:$minimumTagRank sort:$sort isAdult:$isAdult){id title{userPreferred english romaji}coverImage{extraLarge large color}startDate{year month day}endDate{year month day}bannerImage season description type format status(version:2)episodes duration chapters volumes genres isAdult averageScore popularity nextAiringEpisode{airingAt timeUntilAiring episode}mediaListEntry{id status}studios(isMain:true){edges{isMain node{id name}}}}}}'
+         variables = {
+             'page': 1,
+             'type': 'ANIME',
+diff --git a/medusa/show/recommendations/recommended.py b/medusa/show/recommendations/recommended.py
+index 142dd8483..cfbae8a3b 100644
+--- a/medusa/show/recommendations/recommended.py
++++ b/medusa/show/recommendations/recommended.py
+@@ -30,12 +30,13 @@ from medusa.helpers import ensure_list
+ from medusa.helpers.externals import load_externals_from_db, save_externals_to_db, show_in_library
+ from medusa.imdb import Imdb
+ from medusa.indexers.config import EXTERNAL_ANIDB, EXTERNAL_ANILIST, EXTERNAL_IMDB, EXTERNAL_TRAKT
++from medusa.indexers.utils import mappings
+ from medusa.logger.adapters.style import BraceAdapter
+ from medusa.session.core import MedusaSession
+ 
+ from simpleanidb import Anidb
+ 
+-from six import PY2, ensure_text
++from six import PY2, ensure_text, viewitems
+ 
+ log = BraceAdapter(logging.getLogger(__name__))
+ log.logger.addHandler(logging.NullHandler())
+@@ -141,11 +142,16 @@ class RecommendedShow(BasePopular):
+         self.subcat = show_attr.get('subcat')
+         self.genres = show_attr.get('genres', [])
+         self.plot = show_attr.get('plot', '')
++        self.english_title = show_attr.get('english_title', '') or ''
+ 
+-        self.show_in_list = None
+-        show_obj = show_in_library(self.source, self.series_id)
+-        if show_obj:
+-            self.show_in_list = show_obj.identifier.slug
++        # Allow pre-computed show_in_list to skip the expensive show_in_library call
++        if 'show_in_list' in show_attr:
++            self.show_in_list = show_attr['show_in_list']
++        else:
++            self.show_in_list = None
++            show_obj = show_in_library(self.source, self.series_id)
++            if show_obj:
++                self.show_in_list = show_obj.identifier.slug
+ 
+         self.session = session
+ 
+@@ -214,18 +220,20 @@ class RecommendedShow(BasePopular):
+                 '    (source, series_id, mapped_indexer, '
+                 '     mapped_series_id, title, rating, '
+                 '     votes, is_anime, image_href, '
+-                '     image_src, subcat, added, genres, plot) '
+-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
++                '     image_src, subcat, added, genres, plot, english_title) '
++                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                 [self.source, self.series_id, self.mapped_indexer, self.mapped_series_id, self.title, self.rating, self.votes,
+-                 int(self.is_anime), self.image_href, self.image_src, self.subcat, datetime.now(), ','.join(self.genres), self.plot]
++                 int(self.is_anime), self.image_href, self.image_src, self.subcat, datetime.now(), ','.join(self.genres), self.plot,
++                 self.english_title]
+             )
+         else:
+             query = """UPDATE shows SET title = ?, rating = ?, votes = ?,
+-                    is_anime = ?, image_href = ?, image_src = ?, subcat = ?, genres = ?, plot = ?
++                    is_anime = ?, image_href = ?, image_src = ?, subcat = ?, genres = ?, plot = ?, english_title = ?
+                     WHERE recommended_show_id = ?"""
+             params_set = [
+                 self.title, self.rating, self.votes, int(self.is_anime),
+-                self.image_href, self.image_src, self.subcat, ','.join(self.genres), self.plot
++                self.image_href, self.image_src, self.subcat, ','.join(self.genres), self.plot,
++                self.english_title
+             ]
+             params_where = [existing_show[0]['recommended_show_id']]
+ 
+@@ -263,17 +271,181 @@ class RecommendedShow(BasePopular):
+         data['subcat'] = self.subcat
+         data['genres'] = self.genres
+         data['plot'] = self.plot
++        data['englishTitle'] = self.english_title
+ 
+         return data
+ 
+ 
+-def get_recommended_shows(source=None, series_id=None):
++def _batch_load_externals(source, series_ids):
++    """Batch load externals for all shows of a given source in a single query.
++
++    :param source: The indexer/external source ID.
++    :param series_ids: List of series IDs to load externals for.
++    :returns: Dict mapping series_id -> {external_name: external_id, ...}
++    """
++    if not series_ids:
++        return {}
++
++    main_db_con = db.DBConnection()
++
++    # Build a single query to get all mappings for the given source/series_ids.
++    # The original load_externals_from_db does:
++    #   WHERE (indexer = ? AND indexer_id = ?) OR (mindexer = ? AND mindexer_id = ?)
++    # We batch this by querying all rows where this source appears.
++    placeholders = ','.join(['?'] * len(series_ids))
++    sql = (
++        'SELECT indexer, indexer_id, mindexer, mindexer_id '
++        'FROM indexer_mapping '
++        'WHERE (indexer = {source} AND indexer_id IN ({placeholders})) '
++        'OR (mindexer = {source} AND mindexer_id IN ({placeholders}))'
++    ).format(source=int(source), placeholders=placeholders)
++
++    params = list(series_ids) + list(series_ids)
++    results = main_db_con.select(sql, params)
++
++    # Build the externals dict per series_id
++    externals_map = defaultdict(dict)
++    for result in results:
++        try:
++            if result['indexer'] == source:
++                # This row's indexer matches our source, so the mapped external is mindexer
++                series_id = result['indexer_id']
++                externals_map[series_id][mappings[result['mindexer']]] = result['mindexer_id']
++            else:
++                # This row's mindexer matches our source, so the mapped external is indexer
++                series_id = result['mindexer_id']
++                externals_map[series_id][mappings[result['indexer']]] = result['indexer_id']
++        except KeyError as error:
++            log.error(u'Indexer not supported in current mappings: {id!r}', {'id': error})
++
++    return externals_map
++
++
++def _normalize_show_name(name):
++    """Normalize a show name for comparison by stripping season/part suffixes.
++
++    :param name: Show name string.
++    :returns: Lowercased base show name with common suffixes removed.
++    """
++    import re
++    if not name:
++        return ''
++    name = name.lower().strip()
++    # Strip common season/part suffixes
++    patterns = [
++        r'\s+season\s+\d+$',
++        r'\s+part\s+\d+$',
++        r'\s+\d+(st|nd|rd|th)\s+season$',
++        r'\s+cour\s+\d+$',
++        r'\s+[ivx]+$',  # Roman numerals at end
++        r'\s+\d+$',  # trailing number like "Show 2"
++        r'\s*:\s*part\s+\w+$',
++        r'\s*\(tv\)$',
++        r'\s*\(\d{4}[^)]*\)$',  # Trailing year like (2021)
++    ]
++    for pattern in patterns:
++        name = re.sub(pattern, '', name)
++    return name.strip()
++
++
++def _get_base_show_name(name):
++    """Get the base show name by stripping everything after the first colon (subtitle).
++
++    This helps match seasonal anime like 'Dr. STONE: STONE WARS' to 'Dr. STONE'.
++
++    :param name: Show name string.
++    :returns: Base show name (before colon), normalized.
++    """
++    if not name:
++        return ''
++    # First normalize fully
++    normalized = _normalize_show_name(name)
++    # Then also try stripping colon-separated subtitle
++    if ':' in normalized:
++        base = normalized.split(':')[0].strip()
++        if len(base) >= 3:  # Don't return overly short base names
++            return base
++    return normalized
++
++
++def _batch_show_in_library(all_externals, title_info=None):
++    """Batch check which recommended shows are already in the user's library.
++
++    :param all_externals: Dict mapping (source, series_id) -> {external_name: external_id, ...}
++    :param title_info: Dict mapping (source, series_id) -> {'title': str, 'english_title': str}
++    :returns: Dict mapping (source, series_id) -> show_slug (or None if not in library).
++    """
++    from medusa.indexers.utils import reverse_mappings as rev_map
++
++    library_map = {}
++
++    # Build a set of normalized library show names for name matching
++    library_names = {}  # normalized_name -> show slug
++    library_base_names = {}  # base_name (before colon) -> show slug
++    for show in app.showList:
++        norm_name = _normalize_show_name(show.name)
++        if norm_name:
++            library_names[norm_name] = show.identifier.slug
++        base_name = _get_base_show_name(show.name)
++        if base_name:
++            library_base_names[base_name] = show.identifier.slug
++
++    for (src, series_id), externals in all_externals.items():
++        found = False
++        # First, check by indexer mapping (existing logic)
++        if externals:
++            for show in app.showList:
++                for indexer_name, ext_series_id in viewitems(externals):
++                    if rev_map.get(indexer_name) == show.indexer and ext_series_id == show.series_id:
++                        library_map[(src, series_id)] = show.identifier.slug
++                        found = True
++                        break
++                if found:
++                    break
++
++        # If not found by mapping, try name matching
++        if not found and title_info:
++            show_titles = title_info.get((src, series_id), {})
++            names_to_check = []
++            if show_titles.get('english_title'):
++                names_to_check.append(show_titles['english_title'])
++            if show_titles.get('title'):
++                names_to_check.append(show_titles['title'])
++
++            for name in names_to_check:
++                # Try exact normalized match first
++                norm_name = _normalize_show_name(name)
++                if norm_name and norm_name in library_names:
++                    library_map[(src, series_id)] = library_names[norm_name]
++                    found = True
++                    break
++                # Try base name match (strip colon subtitle)
++                base_name = _get_base_show_name(name)
++                if base_name and base_name in library_names:
++                    library_map[(src, series_id)] = library_names[base_name]
++                    found = True
++                    break
++                if base_name and base_name in library_base_names:
++                    library_map[(src, series_id)] = library_base_names[base_name]
++                    found = True
++                    break
++
++        if not found:
++            library_map[(src, series_id)] = None
++
++    return library_map
++
++
++def get_recommended_shows(source=None, series_id=None, subcat=None):
+     """
+     Retrieve recommended shows from the db cache/recommended table.
+ 
+     All shows are transformed to Recommended objects.
++    Uses batch queries to avoid N+1 performance problems.
+     :param source: The Indexer or External source ID
+-    :returns: A list of Rcommended objects.
++    :param series_id: Optional specific series ID to filter by
++    :param subcat: Optional subcategory to filter by (e.g. 'hot', '2026_spring')
++    :returns: A list of Recommended objects.
+     """
+     recommended_db_con = db.DBConnection('recommended.db')
+     query = 'SELECT * FROM shows {where}'
+@@ -289,6 +461,10 @@ def get_recommended_shows(source=None, series_id=None):
+         where.append('series_id = ?')
+         params.append(series_id)
+ 
++    if subcat:
++        where.append('subcat = ?')
++        params.append(subcat)
++
+     shows = recommended_db_con.select(
+         query.format(where='' if not where else ' WHERE ' + ' AND '.join(where)), params
+     )
+@@ -306,9 +482,35 @@ def get_recommended_shows(source=None, series_id=None):
+         EXTERNAL_ANILIST: AniListPopular
+     }
+ 
++    # Batch load all externals in one query per source (instead of N individual queries)
++    shows_by_source = defaultdict(list)
++    for show in shows:
++        shows_by_source[show['source']].append(show['series_id'])
++
++    all_externals = {}
++    for src, ids in shows_by_source.items():
++        externals_for_source = _batch_load_externals(src, ids)
++        for sid, ext in externals_for_source.items():
++            all_externals[(src, sid)] = ext
++        # Ensure shows without mappings get an empty dict
++        for sid in ids:
++            if (src, sid) not in all_externals:
++                all_externals[(src, sid)] = {}
++
++    # Batch check which shows are in the library
++    # Build title info for name-based matching
++    title_info = {}
++    for show in shows:
++        title_info[(show['source'], show['series_id'])] = {
++            'title': show['title'],
++            'english_title': show['english_title'] or ''
++        }
++
++    all_library_slugs = _batch_show_in_library(all_externals, title_info=title_info)
++
+     for show in shows:
+-        # Get the external id's
+-        externals = load_externals_from_db(show['source'], show['series_id'])
++        externals = all_externals.get((show['source'], show['series_id']), {})
++        library_slug = all_library_slugs.get((show['source'], show['series_id']))
+ 
+         recommended_shows.append(
+             RecommendedShow(
+@@ -329,7 +531,9 @@ def get_recommended_shows(source=None, series_id=None):
+                     'mapped_indexer': show['mapped_indexer'],
+                     'mapped_series_id': show['mapped_series_id'],
+                     'genres': [genre for genre in show['genres'].split(',') if genre],
+-                    'plot': show['plot']
++                    'plot': show['plot'],
++                    'show_in_list': library_slug,
++                    'english_title': show['english_title'] or ''
+                 }
+             )
+         )
+diff --git a/themes-default/slim/src/components/recommended-poster.vue b/themes-default/slim/src/components/recommended-poster.vue
+index 47b5ba60a..5a99cdd69 100644
+--- a/themes-default/slim/src/components/recommended-poster.vue
++++ b/themes-default/slim/src/components/recommended-poster.vue
+@@ -21,7 +21,7 @@
+         <div class="check-overlay" />
+ 
+         <div class="show-title">
+-            <span :title="show.title">{{show.title}}</span>
++            <span :title="show.title">{{show.englishTitle || show.title}}</span>
+             <div v-if="show.plot" class="toggle-plot" @click="displayPlot = !displayPlot">
+                 <span v-if="displayPlot">hide plot</span>
+                 <span v-else>show plot</span>
+diff --git a/themes-default/slim/src/components/recommended.vue b/themes-default/slim/src/components/recommended.vue
+index 5f38400f2..53c15d42c 100644
+--- a/themes-default/slim/src/components/recommended.vue
++++ b/themes-default/slim/src/components/recommended.vue
+@@ -207,21 +207,17 @@ export default {
+         };
+     },
+     async mounted() {
+-        const { getRecommendedShows, getRecommendedShowsOptions, sourceToString } = this;
+-        const sources = Object.keys(sourceToString);
++        const { getRecommendedShows, getRecommendedShowsOptions, selectedSource } = this;
+ 
+         await getRecommendedShowsOptions();
+ 
+         this.loadingShows = true;
+-        for (const source of sources) {
+-            try {
+-                // eslint-disable-next-line no-await-in-loop
+-                await getRecommendedShows(source);
+-            } catch {
+-                this.$snotify.error(
+-                    `Could not load recommended shows for ${sourceToString[source]}`
+-                );
+-            }
++        try {
++            await getRecommendedShows(selectedSource);
++        } catch {
++            this.$snotify.error(
++                'Could not load recommended shows'
++            );
+         }
+ 
+         this.showsLoaded = true;
+@@ -386,6 +382,26 @@ export default {
+     watch: {
+         selectedSource(newValue) {
+             this.setSelectedList(newValue);
++
++            // Load shows for this source if not already loaded
++            const hasShows = newValue === -1
++                ? this.recommendedShows.length > 0
++                : this.recommendedShows.some(show => show.source === newValue);
++
++            if (!hasShows && this.page[newValue] !== -1) {
++                this.loadingShows = true;
++                this.getRecommendedShows(newValue)
++                    .catch(() => {
++                        this.$snotify.error('Could not load recommended shows');
++                    })
++                    .finally(() => {
++                        this.loadingShows = false;
++                        this.$nextTick(() => {
++                            this.isotopeLayout();
++                        });
++                    });
++            }
++
+             if (newValue === this.externals.TRAKT) {
+                 const { trakt } = this;
+                 if (!trakt.enabled) {

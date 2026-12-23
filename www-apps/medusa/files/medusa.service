@@ -1,0 +1,17 @@
+[Unit]
+Description=Medusa
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=medusa
+Group=medusa
+WorkingDirectory=/var/lib/medusa
+ExecStart=/usr/bin/medusa -q --nolaunch --datadir=/var/lib/medusa
+Restart=always
+RestartSec=30
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

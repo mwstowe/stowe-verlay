@@ -1,0 +1,83 @@
+# Copyright 2026 Gentoo Authors
+# Distributed under the terms of the GNU General Public License v2
+
+EAPI=8
+
+PYTHON_COMPAT=( python3_{12..14} )
+
+inherit python-single-r1 systemd
+
+DESCRIPTION="Automatic video library manager for TV shows (pymedusa)"
+HOMEPAGE="https://github.com/pymedusa/Medusa"
+SRC_URI="https://github.com/pymedusa/Medusa/archive/refs/tags/v${PV}.tar.gz -> ${P}.tar.gz"
+S="${WORKDIR}/Medusa-${PV}"
+
+LICENSE="GPL-3"
+SLOT="0"
+KEYWORDS="~amd64"
+REQUIRED_USE="${PYTHON_REQUIRED_USE}"
+RESTRICT="mirror test"
+
+# Upstream vendors its Python dependencies in lib/ and ext/.
+RDEPEND="
+	${PYTHON_DEPS}
+	acct-user/medusa
+	acct-group/medusa
+	media-libs/libmediainfo
+"
+
+# Local changes, see files/${PV}/:
+#  0001  Recommended Shows: English titles (AniDB dump, AniList), per-source
+#        lazy loading, ?subcat= filter, batched externals/library lookups,
+#        name-based "already in library" matching. Touches the .vue sources.
+#  0002  Do not re-search torrent-snatched episodes for 48 hours.
+# The patched .vue files are compiled into themes/*/assets/js/medusa-runtime.js,
+# which is shipped prebuilt (built with webpack from the patched v${PV} tree).
+PATCHES=(
+	"${FILESDIR}/${PV}/0001-recommended-shows-english-titles-lazy-load-library-match.patch"
+	"${FILESDIR}/${PV}/0002-skip-research-of-torrent-snatched-episodes-48h.patch"
+)
+
+src_prepare() {
+	default
+	# Replace the compiled frontend bundle with the one built from patched sources.
+	tar -xJf "${FILESDIR}/${PV}/${P}-themes-recommended.tar.xz" -C "${S}" || die
+	# The shipped source map no longer matches the replaced bundle.
+	rm -f "${S}"/themes/*/assets/js/medusa-runtime.js.map || die
+}
+
+src_install() {
+	# Frontend sources, tests and API docs tooling are not needed at runtime.
+	rm -r themes-default tests dredd || die
+	rm -rf .git* .editorconfig || die
+
+	insinto /usr/share/medusa
+	doins -r .
+	fperms 0755 /usr/share/medusa/start.py
+
+	python_optimize "${ED}/usr/share/medusa"
+
+	cat > "${T}/medusa" <<-EOF || die
+		#!/bin/sh
+		exec ${PYTHON} /usr/share/medusa/start.py "\$@"
+	EOF
+	dobin "${T}/medusa"
+
+	newinitd "${FILESDIR}/medusa.initd" medusa
+	newconfd "${FILESDIR}/medusa.confd" medusa
+	systemd_dounit "${FILESDIR}/medusa.service"
+
+	keepdir /var/lib/medusa
+	fowners medusa:medusa /var/lib/medusa
+	fperms 0750 /var/lib/medusa
+}
+
+pkg_postinst() {
+	elog "Medusa data (config.ini, *.db, cache, Logs) lives in /var/lib/medusa."
+	elog "Override with MEDUSA_DATADIR in /etc/conf.d/medusa, or edit the unit."
+	elog "Start with: rc-service medusa start  (or systemctl start medusa)"
+	elog "Web UI: http://localhost:8081 by default."
+	elog ""
+	elog "The code tree is read-only package-managed: do not use the in-app"
+	elog "updater, upgrade through the package manager instead."
+}
