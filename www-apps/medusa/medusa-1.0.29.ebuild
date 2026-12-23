@@ -66,13 +66,15 @@ src_install() {
 	newinitd "${FILESDIR}/medusa.initd" medusa
 	newconfd "${FILESDIR}/medusa.confd" medusa
 	systemd_dounit "${FILESDIR}/medusa.service"
-
-	keepdir /var/lib/medusa
-	fowners medusa:medusa /var/lib/medusa
-	fperms 0750 /var/lib/medusa
 }
 
 pkg_postinst() {
+	# Created here (not installed) so upgrades never change the ownership of
+	# an existing data directory, e.g. one used by a different service user.
+	if [[ ! -e ${EROOT}/var/lib/medusa ]]; then
+		install -d -m 0750 -o medusa -g medusa "${EROOT}/var/lib/medusa" || die
+	fi
+
 	elog "Medusa data (config.ini, *.db, cache, Logs) lives in /var/lib/medusa."
 	elog "Override with MEDUSA_DATADIR in /etc/conf.d/medusa, or edit the unit."
 	elog "Start with: rc-service medusa start  (or systemctl start medusa)"

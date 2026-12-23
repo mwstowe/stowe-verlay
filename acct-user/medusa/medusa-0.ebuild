@@ -8,7 +8,6 @@ inherit acct-user
 DESCRIPTION="User for Medusa"
 ACCT_USER_ID=-1
 ACCT_USER_GROUPS=( medusa )
-ACCT_USER_HOME=/var/lib/medusa
-ACCT_USER_HOME_PERMS=0750
+ACCT_USER_HOME=/dev/null
 
 acct-user_add_deps
