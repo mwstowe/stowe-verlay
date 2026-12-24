@@ -52,6 +52,8 @@ RDEPEND="
 #        failed. Uses the GraphQL based IMDbPie 5.8.4 (MIT, not yet in upstream Medusa:
 #        pymedusa/Medusa#12548) and adjusts the IMDb indexer to its episode data. The
 #        Medusa specific iter_title_names() helper is kept. Drop when Medusa bundles it.
+#  0010  Indexer sessions (TVDB, TMDB, TVmaze) log why they could not connect, as a warning.
+#        Before, only "Missing response" was shown and the reason was a debug message.
 # The patched .vue files are compiled into themes/*/assets/js/medusa-runtime.js,
 # which is shipped prebuilt (built with webpack from the patched v${PV} tree).
 PATCHES=(
@@ -64,6 +66,7 @@ PATCHES=(
 	"${FILESDIR}/${PV}/0007-subtitle-path-uses-subtitle-format-extension.patch"
 	"${FILESDIR}/${PV}/0008-dont-fail-seasons-for-unidentifiable-files.patch"
 	"${FILESDIR}/${PV}/0009-imdb-use-graphql-imdbpie-5.8.4.patch"
+	"${FILESDIR}/${PV}/0010-indexer-session-warn-connection-errors.patch"
 )
 
 src_prepare() {
