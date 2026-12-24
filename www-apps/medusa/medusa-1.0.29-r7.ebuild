@@ -47,6 +47,11 @@ RDEPEND="
 #  0008  Files that cannot be matched to an episode (NCOP/NCED extras in a season
 #        pack) are no longer handled as failed downloads. The pack folder name was
 #        parsed as the whole season, which then was marked failed and searched again.
+#  0009  IMDb: IMDb stopped issuing the temporary credentials the bundled IMDbPie 5.8.1 needs
+#        (api.imdbws.com 403), so adding shows, show updates and the IMDb recommendations
+#        failed. Uses the GraphQL based IMDbPie 5.8.4 (MIT, not yet in upstream Medusa:
+#        pymedusa/Medusa#12548) and adjusts the IMDb indexer to its episode data. The
+#        Medusa specific iter_title_names() helper is kept. Drop when Medusa bundles it.
 # The patched .vue files are compiled into themes/*/assets/js/medusa-runtime.js,
 # which is shipped prebuilt (built with webpack from the patched v${PV} tree).
 PATCHES=(
@@ -58,6 +63,7 @@ PATCHES=(
 	"${FILESDIR}/${PV}/0006-adba-cache-files-in-working-directory.patch"
 	"${FILESDIR}/${PV}/0007-subtitle-path-uses-subtitle-format-extension.patch"
 	"${FILESDIR}/${PV}/0008-dont-fail-seasons-for-unidentifiable-files.patch"
+	"${FILESDIR}/${PV}/0009-imdb-use-graphql-imdbpie-5.8.4.patch"
 )
 
 src_prepare() {
