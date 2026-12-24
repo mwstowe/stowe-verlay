@@ -42,6 +42,8 @@ RDEPEND="
 #        name parses to. Otherwise a season 4 file lands on, and replaces, 1x12.
 #  0006  adba (AniDB) wrote ED2KCache.pickle and Session.cfg next to the program;
 #        the install is read-only, so use the working directory (the data dir).
+#  0007  Subtitles: subliminal saves .ass/.ssa/.vtt subtitles with their own
+#        extension, but Medusa looked for ".srt" and failed with FileNotFoundError.
 # The patched .vue files are compiled into themes/*/assets/js/medusa-runtime.js,
 # which is shipped prebuilt (built with webpack from the patched v${PV} tree).
 PATCHES=(
@@ -51,6 +53,7 @@ PATCHES=(
 	"${FILESDIR}/${PV}/0004-dont-fail-episodes-for-not-an-upgrade-files.patch"
 	"${FILESDIR}/${PV}/0005-use-snatched-episode-when-release-name-has-no-season.patch"
 	"${FILESDIR}/${PV}/0006-adba-cache-files-in-working-directory.patch"
+	"${FILESDIR}/${PV}/0007-subtitle-path-uses-subtitle-format-extension.patch"
 )
 
 src_prepare() {
