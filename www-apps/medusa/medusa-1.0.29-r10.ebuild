@@ -56,6 +56,11 @@ RDEPEND="
 #        Before, only "Missing response" was shown and the reason was a debug message.
 #  0011  0004/0008 also for the download handler (single resource): skipped files do not
 #        start failed download handling there either.
+#  0012  A failed download only searches for its own episodes again: the retry is a
+#        backlog search, not a forced one (which took Ignored, Skipped and Archived
+#        episodes); results for another show than the one searched are dropped; a failed
+#        season pack fails the episodes it was snatched for, not the whole season, and an
+#        episode that was never snatched keeps its Ignored/Skipped/Archived status.
 # The patched .vue files are compiled into themes/*/assets/js/medusa-runtime.js,
 # which is shipped prebuilt (built with webpack from the patched v${PV} tree).
 PATCHES=(
@@ -70,6 +75,7 @@ PATCHES=(
 	"${FILESDIR}/${PV}/0009-imdb-use-graphql-imdbpie-5.8.4.patch"
 	"${FILESDIR}/${PV}/0010-indexer-session-warn-connection-errors.patch"
 	"${FILESDIR}/${PV}/0011-failed-download-flag-for-single-resource.patch"
+	"${FILESDIR}/${PV}/0012-failed-download-search-only-the-failed-episodes.patch"
 )
 
 src_prepare() {

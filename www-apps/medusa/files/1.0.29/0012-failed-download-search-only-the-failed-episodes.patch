@@ -1,0 +1,238 @@
+--- a/medusa/failed_history.py
++++ b/medusa/failed_history.py
+@@ -24,7 +24,7 @@
+ from datetime import datetime, timedelta
+ 
+ from medusa import db, logger
+-from medusa.common import FAILED, WANTED, statusStrings
++from medusa.common import ARCHIVED, FAILED, IGNORED, SKIPPED, WANTED, statusStrings
+ from medusa.helper.common import episode_num
+ from medusa.helper.exceptions import EpisodeNotFoundException
+ from medusa.show.history import History
+@@ -160,6 +160,10 @@
+                 ep_obj.status = history_eps[ep_obj.episode]['status']
+                 logger.log(u'Episode have a previous status to revert. Setting it back to {0}'.format
+                            (statusStrings[ep_obj.status]), logger.DEBUG)
++            elif ep_obj.status in (ARCHIVED, IGNORED, SKIPPED):
++                # Never snatched (no history): what the user set stays.
++                logger.log(u'Episode was not snatched and is {0}; leaving it'.format
++                           (statusStrings[ep_obj.status]), logger.DEBUG)
+             else:
+                 logger.log(u'Episode does not have a previous snatched status '
+                            u'to revert. Setting it back to WANTED',
+@@ -320,3 +324,18 @@
+     logger.log(u'No releases found for {show} {ep}'.format
+                (show=ep_obj.series.name, ep=episode_num(ep_obj.season, ep_obj.episode)), logger.DEBUG)
+     return release, provider
++
++
++def snatched_episodes(series_obj, season, release):
++    """Episode numbers of `season` that `release` was snatched for (the snatch history)."""
++    failed_db_con = db.DBConnection('failed.db')
++    sql_results = failed_db_con.select(
++        'SELECT episode '
++        'FROM history '
++        'WHERE showid=?'
++        ' AND indexer_id=?'
++        ' AND season=?'
++        ' AND release=?',
++        [series_obj.indexerid, series_obj.indexer, season, prepare_failed_name(release)]
++    )
++    return sorted({int(res['episode']) for res in sql_results})
+--- a/medusa/failed_processor.py
++++ b/medusa/failed_processor.py
+@@ -5,7 +5,7 @@
+ import logging
+ from builtins import object
+ 
+-from medusa import app, logger
++from medusa import app, failed_history, logger
+ from medusa.helper.exceptions import FailedPostProcessingFailedException
+ from medusa.logger.adapters.style import BraceAdapter
+ from medusa.name_parser.parser import InvalidNameException, InvalidShowException, NameParser
+@@ -60,9 +60,16 @@
+ 
+         segment = []
+         if not parse_result.episode_numbers:
+-            # Get all episode objects from that season
++            # A season pack: only the episodes it was snatched for. Failing the whole season set
++            # every episode without a snatch to Wanted, Ignored and Archived ones included.
+             self.log(logger.DEBUG, 'Detected as season pack: {release}'.format(release=release_name))
+-            segment.extend(parse_result.series.get_all_episodes(parse_result.season_number))
++            numbers = failed_history.snatched_episodes(parse_result.series, parse_result.season_number,
++                                                       release_name)
++            if not numbers:
++                self.log(logger.WARNING, 'No snatch of season pack {release} in the history; no episodes '
++                         'are failed for it'.format(release=release_name))
++            for episode in numbers:
++                segment.append(parse_result.series.get_episode(parse_result.season_number, episode))
+         else:
+             self.log(logger.DEBUG, 'Detected as single/multi episode: {release}'.format(release=release_name))
+             for episode in parse_result.episode_numbers:
+--- a/medusa/providers/generic_provider.py
++++ b/medusa/providers/generic_provider.py
+@@ -315,6 +315,14 @@
+             # I don't know why i'm doing this. Maybe remove it later on all together, now i've added the parsed_result
+             # to the search_result.
+             search_result.series = search_result.parsed_result.series
++            # A provider can return releases of other shows. Judging them against the show they
++            # parse to (their episodes, their statuses) snatched episodes nobody searched for, so
++            # only the show being searched counts (the manual search already checked this).
++            if search_result.series is None or search_result.series.identifier != series.identifier:
++                log.debug('The result {0} is for another show than {1}, skipping it',
++                          search_result.name, series.name)
++                search_result.result_wanted = False
++                continue
+             search_result.quality = search_result.parsed_result.quality
+             search_result.release_group = search_result.parsed_result.release_group
+             search_result.version = search_result.parsed_result.version
+--- a/medusa/search/queue.py
++++ b/medusa/search/queue.py
+@@ -695,9 +695,13 @@
+                 log.info('Beginning failed download search for: {ep}',
+                          {'ep': ep_obj.pretty_name()})
+ 
+-            # If it is wanted, self.down_cur_quality doesnt matter
+-            # if it isn't wanted, we need to make sure to not overwrite the existing ep that we reverted to!
+-            search_result = search_providers(self.show, self.segment, forced_search=True)
++            # Search like the backlog does, not like a forced search: a forced search accepts any
++            # episode in the results whatever its status, so a failed download used to snatch
++            # Ignored, Skipped and Archived episodes (of this show and, through the results, of
++            # others). The failed episodes were reverted above to what they were before the snatch,
++            # so they are searched if that is Wanted, or upgraded if it was a download.
++            search_result = search_providers(self.show, self.segment, forced_search=False,
++                                             down_cur_quality=self.down_cur_quality)
+ 
+             if search_result:
+                 for result in search_result:
+--- a/tests/test_failed_processor_numbering.py
++++ b/tests/test_failed_processor_numbering.py
+@@ -118,15 +118,18 @@
+     parsed = ParseResult({}, season_number=season, episode_numbers=numbers)
+     parsed.series = series
+     monkeypatch.setattr(NameParser, 'parse', Mock(return_value=parsed))
++    # A season pack fails the episodes it was snatched for (the snatch history), not the season.
++    snatched = Mock(return_value=[1, 2])
++    monkeypatch.setattr('medusa.failed_processor.failed_history.snatched_episodes', snatched)
+ 
+     assert FailedProcessor('', 'Example.Show.nzb').process() is True
+ 
++    series.get_all_episodes.assert_not_called()
+     if numbers:
+         assert series.get_episode.call_args_list == [call(season, number) for number in numbers]
+-        series.get_all_episodes.assert_not_called()
++        snatched.assert_not_called()
+     else:
+-        series.get_episode.assert_not_called()
+-        series.get_all_episodes.assert_called_once_with(season)
++        assert series.get_episode.call_args_list == [call(season, 1), call(season, 2)]
+     retry_queue[1].assert_called_once_with(series, episodes)
+     retry_queue[0].assert_called_once_with(retry_queue[1].return_value)
+ 
+@@ -143,3 +146,18 @@
+     parse.assert_not_called()
+     retry_queue[1].assert_called_once_with(series, episodes)
+     retry_queue[0].assert_called_once_with(retry_queue[1].return_value)
++
++
++def test_season_pack_without_a_recorded_snatch_fails_nothing(monkeypatch, retry_queue):
++    """No episodes of the season are set back to Wanted for a pack nobody snatched."""
++    series = Mock()
++    parsed = ParseResult({}, season_number=2, episode_numbers=[])
++    parsed.series = series
++    monkeypatch.setattr(NameParser, 'parse', Mock(return_value=parsed))
++    monkeypatch.setattr('medusa.failed_processor.failed_history.snatched_episodes', Mock(return_value=[]))
++
++    assert FailedProcessor('', 'Example.Show.S02.nzb').process() is True
++
++    series.get_all_episodes.assert_not_called()
++    series.get_episode.assert_not_called()
++    retry_queue[0].assert_not_called()
+--- a/tests/test_failed_search_scope.py
++++ b/tests/test_failed_search_scope.py
+@@ -0,0 +1,85 @@
++# coding=utf-8
++"""A failed download must not snatch episodes nobody asked for.
++
++Before: the retry was a forced search (every episode in the results counted as wanted,
++whatever its status), results were judged against the show their name parsed to, and a
++failed season pack set every episode of the season without a snatch to Wanted.
++"""
++from medusa import failed_history
++from medusa.common import FAILED, IGNORED, WANTED
++from medusa.providers.generic_provider import GenericProvider
++from medusa.search import queue as search_queue
++
++from mock.mock import MagicMock, Mock
++
++import pytest
++
++
++def _episode(status):
++    ep = Mock(status=status, season=1, episode=3)
++    ep.lock = MagicMock()
++    ep.series = Mock(indexerid=1, indexer=1, name='Show')
++    return ep
++
++
++@pytest.fixture
++def no_history(monkeypatch):
++    con = Mock()
++    con.select.return_value = []
++    monkeypatch.setattr(failed_history.db, 'DBConnection', Mock(return_value=con))
++
++
++@pytest.mark.parametrize('status', [IGNORED, 5, 6])
++def test_revert_leaves_an_unsnatched_skipped_episode_alone(no_history, status):
++    ep = _episode(status)
++    failed_history.revert_episode(ep)
++    assert ep.status == status
++
++
++def test_revert_without_history_still_wants_a_failed_episode(no_history):
++    ep = _episode(FAILED)
++    failed_history.revert_episode(ep)
++    assert ep.status == WANTED
++
++
++def test_failed_retry_is_not_a_forced_search(monkeypatch):
++    found = Mock(return_value=[])
++    monkeypatch.setattr(search_queue, 'search_providers', found)
++    for name in ('mark_failed', 'revert_episode', 'log_failed'):
++        monkeypatch.setattr(search_queue.failed_history, name, Mock())
++    monkeypatch.setattr(search_queue.failed_history, 'find_release', Mock(return_value=(None, None)))
++    monkeypatch.setattr(search_queue.ws, 'Message', Mock())
++    show = Mock(indexerid=1)
++    show.to_json.return_value = {}
++    ep = _episode(FAILED)
++    ep.to_json.return_value = {}
++
++    search_queue.FailedQueueItem(show, [ep]).run()
++
++    assert found.call_args.kwargs.get('forced_search') is False
++
++
++def test_results_for_another_show_are_not_wanted(monkeypatch):
++    searched = Mock(identifier='tvdb1', is_anime=False, air_by_date=False, sports=False)
++    searched.name = 'Mr. Osomatsu'
++    other = Mock(identifier='tvdb2', air_by_date=True, sports=False)
++    provider = GenericProvider('test')
++    provider._get_episode_search_strings = Mock(return_value=[{'Episode': ['x']}])
++    provider.search = Mock(return_value=[{'title': 'The.Daily.Show.2026.12.07.1080p.WEB.h264-EDITH',
++                                          'link': 'u'}])
++    provider.cache = Mock()
++    parsed = Mock(series=other, quality=1, release_group='EDITH', version=-1, season_number=None,
++                  episode_numbers=[], is_air_by_date=True)
++    monkeypatch.setattr('medusa.providers.generic_provider.NameParser',
++                        Mock(return_value=Mock(parse=Mock(return_value=parsed))))
++    monkeypatch.setattr('medusa.providers.generic_provider.Quality.quality_from_name', Mock(return_value=1))
++    result = Mock(name='r')
++    result.name = 'The.Daily.Show.2026.12.07.1080p.WEB.h264-EDITH'
++    result.add_result_to_cache.return_value = None
++    monkeypatch.setattr(provider, 'get_result', Mock(return_value=result))
++
++    found = provider.find_search_results(searched, [Mock(season=1, episode=1)], 'eponly',
++                                         forced_search=True)
++
++    assert found == {}
++    assert result.result_wanted is False
