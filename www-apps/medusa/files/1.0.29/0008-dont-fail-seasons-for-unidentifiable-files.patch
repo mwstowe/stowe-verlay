@@ -1,0 +1,71 @@
+--- a/medusa/helper/exceptions.py
++++ b/medusa/helper/exceptions.py
+@@ -113,6 +113,15 @@
+     """
+ 
+ 
++class EpisodePostProcessingUnidentifiedException(EpisodePostProcessingFailedException):
++    """
++    The file could not be matched to an episode, e.g. a creditless opening/ending or other extra.
++
++    This is a failure to process the file, but it is not a failed download. Failed download handling
++    would parse the release or folder name and could mark a whole season as failed.
++    """
++
++
+ class EpisodePostProcessingAbortException(ApplicationException):
+     """
+     The episode post-processing aborted.
+--- a/medusa/post_processor.py
++++ b/medusa/post_processor.py
+@@ -59,6 +59,7 @@
+     EpisodePostProcessingAbortException,
+     EpisodePostProcessingFailedException,
+     EpisodePostProcessingNotAnUpgradeException,
++    EpisodePostProcessingUnidentifiedException,
+     ShowDirectoryNotFoundException,
+ )
+ from medusa.helpers import is_subtitle, verify_freespace
+@@ -1105,7 +1106,7 @@
+             raise EpisodePostProcessingFailedException(u"This show isn't in your list, you need to add it "
+                                                        u'before post-processing an episode')
+         elif season is None or not episodes:
+-            raise EpisodePostProcessingFailedException(u'Not enough information to determine what episode this is')
++            raise EpisodePostProcessingUnidentifiedException(u'Not enough information to determine what episode this is')
+ 
+         # retrieve/create the corresponding Episode objects
+         ep_obj = self._get_ep_obj(series_obj, season, episodes)
+--- a/medusa/process_tv.py
++++ b/medusa/process_tv.py
+@@ -22,6 +22,7 @@
+     EpisodePostProcessingAbortException,
+     EpisodePostProcessingFailedException,
+     EpisodePostProcessingNotAnUpgradeException,
++    EpisodePostProcessingUnidentifiedException,
+     EpisodePostProcessingPostponedException,
+     FailedPostProcessingFailedException,
+     ex
+@@ -1143,7 +1144,8 @@
+             except EpisodePostProcessingFailedException as error:
+                 processor = None
+                 self.result = False
+-                not_an_upgrade = isinstance(error, EpisodePostProcessingNotAnUpgradeException)
++                not_an_upgrade = isinstance(error, (EpisodePostProcessingNotAnUpgradeException,
++                                                    EpisodePostProcessingUnidentifiedException))
+                 process_fail_message = ex(error)
+             except EpisodePostProcessingAbortException as error:
+                 processor = None
+@@ -1175,9 +1177,10 @@
+                 self.succeeded = False
+ 
+                 if not_an_upgrade:
+-                    # The episode in the library is at least as good. This is not a failed download,
+-                    # so don't mark the episode as failed and search for it again.
+-                    log.debug('Not handling {video} as a failed download: it is not an upgrade', {'video': video})
++                    # The episode in the library is at least as good, or the file isn't an episode at all.
++                    # This is not a failed download, so don't mark episodes as failed and search again.
++                    log.debug('Not handling {video} as a failed download: {reason}',
++                              {'video': video, 'reason': process_fail_message})
+                 elif not self.process_single_resource:
+                     # If this PostprocessQueueItem wasn't started through the download handler
+                     # or apiv2 we want to fail the media item right here.

@@ -44,6 +44,9 @@ RDEPEND="
 #        the install is read-only, so use the working directory (the data dir).
 #  0007  Subtitles: subliminal saves .ass/.ssa/.vtt subtitles with their own
 #        extension, but Medusa looked for ".srt" and failed with FileNotFoundError.
+#  0008  Files that cannot be matched to an episode (NCOP/NCED extras in a season
+#        pack) are no longer handled as failed downloads. The pack folder name was
+#        parsed as the whole season, which then was marked failed and searched again.
 # The patched .vue files are compiled into themes/*/assets/js/medusa-runtime.js,
 # which is shipped prebuilt (built with webpack from the patched v${PV} tree).
 PATCHES=(
@@ -54,6 +57,7 @@ PATCHES=(
 	"${FILESDIR}/${PV}/0005-use-snatched-episode-when-release-name-has-no-season.patch"
 	"${FILESDIR}/${PV}/0006-adba-cache-files-in-working-directory.patch"
 	"${FILESDIR}/${PV}/0007-subtitle-path-uses-subtitle-format-extension.patch"
+	"${FILESDIR}/${PV}/0008-dont-fail-seasons-for-unidentifiable-files.patch"
 )
 
 src_prepare() {
