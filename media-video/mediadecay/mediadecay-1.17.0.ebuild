@@ -129,4 +129,5 @@ pkg_postinst() {
 	optfeature "writing audio languages into MKV files (audit)" media-video/mkvtoolnix
 	optfeature "fixing files: title tags, FLAC to AC-3, .m2ts to MKV (intake, audit)" "media-video/ffmpeg media-video/mkvtoolnix media-video/atomicparsley"
 	optfeature "extracting disc images (.iso, BDMV) to MKV (intake, audit)" media-video/makemkv
+	optfeature "copying picture (PGS) subtitles to SRT files (audit)" "dev-python/pgsrip media-video/mkvtoolnix"
 }
