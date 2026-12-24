@@ -24,6 +24,10 @@ KEYWORDS="~amd64 ~arm64"
 IUSE="+sabnzbd"
 RESTRICT="mirror test"
 
+# intake: hand the release to the database owner before dropping privileges. rqm's rsync runs as
+# root, so the release is root-owned and the intake could not delete samples or rejected releases.
+PATCHES=( "${FILESDIR}/${P}-intake-hand-over-release.patch" )
+
 RDEPEND="
 	>=dev-python/flask-3.1.1[${PYTHON_USEDEP}]
 	>=dev-python/sqlalchemy-2.0.50[${PYTHON_USEDEP}]
