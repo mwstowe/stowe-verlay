@@ -40,6 +40,8 @@ RDEPEND="
 #  0005  Post-processing: when a release name has no season ("Show - 12") and was
 #        snatched for a specific episode, use that episode instead of the one the
 #        name parses to. Otherwise a season 4 file lands on, and replaces, 1x12.
+#  0006  adba (AniDB) wrote ED2KCache.pickle and Session.cfg next to the program;
+#        the install is read-only, so use the working directory (the data dir).
 # The patched .vue files are compiled into themes/*/assets/js/medusa-runtime.js,
 # which is shipped prebuilt (built with webpack from the patched v${PV} tree).
 PATCHES=(
@@ -48,6 +50,7 @@ PATCHES=(
 	"${FILESDIR}/${PV}/0003-shanaproject-new-site-layout.patch"
 	"${FILESDIR}/${PV}/0004-dont-fail-episodes-for-not-an-upgrade-files.patch"
 	"${FILESDIR}/${PV}/0005-use-snatched-episode-when-release-name-has-no-season.patch"
+	"${FILESDIR}/${PV}/0006-adba-cache-files-in-working-directory.patch"
 )
 
 src_prepare() {

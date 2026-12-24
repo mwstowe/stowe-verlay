@@ -1,0 +1,22 @@
+--- a/ext/adba/__init__.py
++++ b/ext/adba/__init__.py
+@@ -91,7 +91,7 @@
+         self.mode = 1  # mode: 0=queue,1=unlock,2=callback
+ 
+         # Filename to maintain session info always in script directory
+-        self.SessionFile = os.path.normpath(sys.path[0] + os.sep + "Session.cfg")
++        self.SessionFile = os.path.normpath(os.getcwd() + os.sep + "Session.cfg")
+ 
+         # to lock other threads out
+         self.lock = threading.RLock()
+--- a/ext/adba/aniDBfileInfo.py
++++ b/ext/adba/aniDBfileInfo.py
+@@ -34,7 +34,7 @@
+ 
+ 
+ # http://www.radicand.org/blog/orz/2010/2/21/edonkey2000-hash-in-python/
+-def get_ED2K(filePath, forceHash=False, cacheLocation=os.path.normpath(sys.path[0] + os.sep + "ED2KCache.pickle")):
++def get_ED2K(filePath, forceHash=False, cacheLocation=os.path.normpath(os.getcwd() + os.sep + "ED2KCache.pickle")):
+     """ Returns the ed2k hash of a given file."""
+     if not filePath:
+         return None
