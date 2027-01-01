@@ -61,6 +61,11 @@ RDEPEND="
 #        episodes); results for another show than the one searched are dropped; a failed
 #        season pack fails the episodes it was snatched for, not the whole season, and an
 #        episode that was never snatched keeps its Ignored/Skipped/Archived status.
+#  0013  AniDB (adba): a failed command no longer holds adba's lock forever, which hung every
+#        later AniDB call (post-processing with "add to MyList", anime searches). Replies are
+#        waited for with a timeout, a late reply is dropped instead of killing the link
+#        thread, and a command that gets no reply or hits a socket error is tried again
+#        (3 tries, 5 s then 10 s apart), on a new link if the old one died. Not when banned.
 # The patched .vue files are compiled into themes/*/assets/js/medusa-runtime.js,
 # which is shipped prebuilt (built with webpack from the patched v${PV} tree).
 PATCHES=(
@@ -76,6 +81,7 @@ PATCHES=(
 	"${FILESDIR}/${PV}/0010-indexer-session-warn-connection-errors.patch"
 	"${FILESDIR}/${PV}/0011-failed-download-flag-for-single-resource.patch"
 	"${FILESDIR}/${PV}/0012-failed-download-search-only-the-failed-episodes.patch"
+	"${FILESDIR}/${PV}/0013-adba-release-lock-on-errors-retry-with-backoff.patch"
 )
 
 src_prepare() {
